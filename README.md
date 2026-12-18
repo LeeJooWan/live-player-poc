@@ -5,6 +5,18 @@ DASH / HLS / CMAF 라이브·VOD를 재생하고 **재생 품질(QoE)과 종단 
 
 > A static web player demo for DASH / HLS / CMAF that shows QoE metrics and PDT-based end-to-end latency. No build step; hls.js and dash.js are loaded from a CDN (pinned + SRI).
 
+**Live demo (GitHub Pages)**: [범용 플레이어](https://leejoowan.github.io/live-player-poc/) · [live-latency (지연 측정)](https://leejoowan.github.io/live-player-poc/live-latency/)
+
+## 스크린샷
+
+**범용 플레이어** (`index.html`) — DASH-IF 라이브 테스트 패턴 재생, QoE 오버레이
+![범용 플레이어](docs/player.jpg)
+
+**live-latency** (`live-latency/index.html`) — PDT 기반 E2E Latency, Edge Latency, 세션 시작 기준 패널. PDT가 포함된 로컬 모의 라이브 playlist로 만든 화면이라 수치는 예시입니다.
+![live-latency](docs/live-latency.jpg)
+
+> 스크린샷의 영상: *Big Buck Bunny* © Blender Foundation | [peach.blender.org](https://peach.blender.org), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
+
 ## 구성
 
 | 파일 | 설명 |
