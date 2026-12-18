@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Live Player Demo — DASH / HLS / CMAF + QoE Monitor</title>
+<style>
+  :root {
+    --bg: #0e0f13;
+    --panel: #16181f;
+    --panel-2: #1d2029;
+    --border: #2a2e3a;
+    --text: #e6e8ee;
+    --text-dim: #8b90a0;
+    --accent: #4f8cff;
+    --accent-2: #38d9a9;
+    --danger: #ff5d5d;
+    --live: #ff4757;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Segoe UI", Pretendard, Roboto, sans-serif;
+  }
+  .app { display: flex; flex-direction: column; min-height: 100vh; }
+  header {
+    padding: 14px 20px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 10px;
+  }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+  header .badge {
+    font-size: 11px; padding: 2px 8px; border-radius: 10px;
+    background: var(--panel-2); color: var(--text-dim); border: 1px solid var(--border);
+  }
+  .main { flex: 1; display: flex; gap: 16px; padding: 16px; flex-wrap: wrap; }
+  .player-col { flex: 3; min-width: 320px; }
+  .side-col { flex: 1; min-width: 280px; display: flex; flex-direction: column; gap: 12px; }
+
+  .player-wrap {
+    position: relative; width: 100%; aspect-ratio: 16/9;
+    background: #000; border-radius: 10px; overflow: hidden;
+    border: 1px solid var(--border);
+  }
+  video { width: 100%; height: 100%; display: block; background: #000; }
+
+  .overlay {
+    position: absolute; top: 10px; right: 10px;
+    background: rgba(10, 11, 15, 0.82); backdrop-filter: blur(4px);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 8px; padding: 10px 12px; min-width: 220px;
+    font-size: 12px; line-height: 1.65; pointer-events: none;
+    transition: opacity .15s ease;
+  }
+  .overlay.hidden { opacity: 0; pointer-events: none; visibility: hidden; }
+  .overlay-row { display: flex; justify-content: space-between; gap: 12px; }
+  .overlay-row span:first-child { color: var(--text-dim); }
+  .overlay .live-pill {
+    display: inline-flex; align-items: center; gap: 4px;
+    color: var(--live); font-weight: 700;
+  }
+  .overlay .live-pill::before {
+    content: ""; width: 6px; height: 6px; border-radius: 50%;
+    background: var(--live); animation: pulse 1.2s infinite;
+  }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.3} }
+  .overlay canvas { margin-top: 8px; width: 100%; height: 60px; display: block; }
+
+  .controls {
+    position: absolute; left: 0; right: 0; bottom: 0;
+    display: flex; align-items: center; gap: 8px;
+    padding: 8px 10px; background: linear-gradient(transparent, rgba(0,0,0,.75));
+  }
+  .controls button {
+    background: none; border: none; color: var(--text);
+    font-size: 16px; cursor: pointer; padding: 4px 6px; border-radius: 6px;
+  }
+  .controls button:hover { background: rgba(255,255,255,.1); }
+  .controls input[type=range] { accent-color: var(--accent); }
+  #seek { flex: 1; }
+  #volume { width: 70px; }
+  #timeLabel { font-size: 11px; color: var(--text-dim); min-width: 90px; text-align: center; }
+  #liveBtn {
+    font-size: 11px !important; font-weight: 700; color: var(--live) !important;
+    border: 1px solid var(--live); border-radius: 12px !important; padding: 2px 10px !important;
+  }
+  #liveBtn.hidden { display: none; }
+  #liveBtn.at-edge { opacity: .5; }
+
+  .panel {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 14px;
+  }
+  .panel h2 { font-size: 12px; margin: 0 0 10px; color: var(--text-dim); text-transform: uppercase; letter-spacing: .04em; }
+  #urlInput {
+    width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--panel-2); color: var(--text); font-size: 13px; margin-bottom: 8px;
+  }
+  .row { display: flex; gap: 8px; }
+  .row button, select {
+    background: var(--accent); color: #fff; border: none; border-radius: 6px;
+    padding: 8px 12px; font-size: 13px; cursor: pointer;
+  }
+  select {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+    flex: 1;
+  }
+  .row button:hover { filter: brightness(1.1); }
+  #log {
+    margin-top: 10px; font-size: 11px; color: var(--text-dim);
+    max-height: 160px; overflow-y: auto; font-family: "SF Mono", Consolas, monospace;
+    display: flex; flex-direction: column-reverse;
+  }
+  #log div { padding: 2px 0; border-bottom: 1px dashed var(--border); }
+  #log div.err { color: var(--danger); }
+
+  .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .stat-card {
+    background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px 10px;
+  }
+  .stat-card .k { font-size: 10px; color: var(--text-dim); text-transform: uppercase; }
+  .stat-card .v { font-size: 15px; font-weight: 700; margin-top: 2px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Web Player Demo</h1>
+    <span class="badge">DASH (dash.js)</span>
+    <span class="badge">HLS / CMAF (hls.js)</span>
+    <span class="badge">QoE Monitor</span>
+  </header>
+
+  <div class="main">
+    <div class="player-col">
+      <div class="player-wrap" id="playerWrap">
+        <video id="video" playsinline></video>
+
+        <div class="overlay hidden" id="overlay">
+          <div class="overlay-row"><span>Format</span><span id="ovFormat">-</span></div>
+          <div class="overlay-row"><span>Resolution</span><span id="ovRes">-</span></div>
+          <div class="overlay-row"><span>Video Bitrate</span><span id="ovVideoKbps">-</span></div>
+          <div class="overlay-row"><span>Audio Bitrate</span><span id="ovAudioKbps">-</span></div>
+          <div class="overlay-row"><span>Bandwidth Est.</span><span id="ovBandwidth">-</span></div>
+          <div class="overlay-row"><span>Buffer</span><span id="ovBuffer">-</span></div>
+          <div class="overlay-row"><span>Dropped Frames</span><span id="ovDropped">-</span></div>
+          <div class="overlay-row"><span>Live Latency</span><span id="ovLatency">-</span></div>
+          <div class="overlay-row"><span>Status</span><span id="ovStatus">-</span></div>
+          <canvas id="chart" width="240" height="60"></canvas>
+        </div>
+
+        <div class="controls">
+          <button id="playBtn" title="재생/일시정지">▶</button>
+          <input id="seek" type="range" min="0" max="1000" value="0" step="1" />
+          <span id="timeLabel">00:00 / 00:00</span>
+          <button id="liveBtn" class="hidden">● LIVE</button>
+          <button id="muteBtn" title="음소거">🔊</button>
+          <input id="volume" type="range" min="0" max="1" value="1" step="0.05" />
+          <button id="overlayToggle" title="모니터링 오버레이">📊</button>
+          <button id="fullscreenBtn" title="전체화면">⛶</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="side-col">
+      <div class="panel">
+        <h2>Stream 불러오기</h2>
+        <input id="urlInput" placeholder="MPD(.mpd) 또는 HLS(.m3u8) URL 입력" />
+        <div class="row" style="margin-bottom:8px;">
+          <select id="presetSelect">
+            <option value="">-- 데모 스트림 선택 --</option>
+            <option value="https://dash.akamaized.net/akamai/bbb_30fps/bbb_30fps.mpd">DASH VOD (Big Buck Bunny)</option>
+            <option value="https://livesim2.dashif.org/livesim2/testpic_2s/Manifest.mpd">DASH LIVE (DASH-IF livesim2)</option>
+            <option value="https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8">HLS VOD (fMP4/CMAF, Apple bipbop)</option>
+            <option value="https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8">HLS VOD (TS, Mux test stream)</option>
+            <option value="https://dwamdstream102.akamaized.net/hls/live/2015525/dwstream102/index.m3u8">HLS LIVE (Deutsche Welle)</option>
+          </select>
+        </div>
+        <div class="row">
+          <button id="loadBtn" style="flex:1;">Load Stream</button>
+          <button id="stopBtn" style="background: var(--panel-2); color: var(--text); border: 1px solid var(--border);">Stop</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>QoE 요약</h2>
+        <div class="stat-grid">
+          <div class="stat-card"><div class="k">Format</div><div class="v" id="sFormat">-</div></div>
+          <div class="stat-card"><div class="k">Resolution</div><div class="v" id="sRes">-</div></div>
+          <div class="stat-card"><div class="k">Bitrate</div><div class="v" id="sBitrate">-</div></div>
+          <div class="stat-card"><div class="k">Buffer</div><div class="v" id="sBuffer">-</div></div>
+        </div>
+      </div>
+
+      <div class="panel" style="flex:1;">
+        <h2>이벤트 로그</h2>
+        <div id="log"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 라이브러리는 CDN 에서 불러옵니다 (번들/재배포 없음). 버전 고정 + SRI -->
+<script src="https://cdn.jsdelivr.net/npm/dashjs@5.3.0/dist/modern/umd/dash.all.min.js" integrity="sha384-zJdwI0qToBQJPUcEHqnveWGDxsPJoRq2tZW+SlOnDIWJHSaTxGGWj511YXK2U1li" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.7.4/dist/hls.min.js" integrity="sha384-p9vgU/7IYJWd3I4STrtqxqR/2cAQlhIX7D/HrTnIMEjjcUox165b7se7sxmm3zDg" crossorigin="anonymous"></script>
+<script>
+(function () {
+  // 라이브 목표 지연(초). null 이면 각 라이브러리의 기본 동작을 사용합니다. 예: 20 으로 고정 가능
+  //  - HLS: hls.js liveSyncDuration / DASH: dash.js streaming.delay.liveDelay
+  const LIVE_TARGET_DELAY_SEC = null;
+
+  const video = document.getElementById('video');
+  const playerWrap = document.getElementById('playerWrap');
+  const urlInput = document.getElementById('urlInput');
+  const presetSelect = document.getElementById('presetSelect');
+  const loadBtn = document.getElementById('loadBtn');
+  const stopBtn = document.getElementById('stopBtn');
+  const playBtn = document.getElementById('playBtn');
+  const muteBtn = document.getElementById('muteBtn');
+  const volume = document.getElementById('volume');
+  const seek = document.getElementById('seek');
+  const timeLabel = document.getElementById('timeLabel');
+  const liveBtn = document.getElementById('liveBtn');
+  const overlayToggle = document.getElementById('overlayToggle');
+  const overlay = document.getElementById('overlay');
+  const fullscreenBtn = document.getElementById('fullscreenBtn');
+  const logEl = document.getElementById('log');
+  const chart = document.getElementById('chart');
+  const chartCtx = chart.getContext('2d');
+
+  const ov = {
+    format: document.getElementById('ovFormat'),
+    res: document.getElementById('ovRes'),
+    videoKbps: document.getElementById('ovVideoKbps'),
+    audioKbps: document.getElementById('ovAudioKbps'),
+    bandwidth: document.getElementById('ovBandwidth'),
+    buffer: document.getElementById('ovBuffer'),
+    dropped: document.getElementById('ovDropped'),
+    latency: document.getElementById('ovLatency'),
+    status: document.getElementById('ovStatus'),
+  };
+  const side = {
+    format: document.getElementById('sFormat'),
+    res: document.getElementById('sRes'),
+    bitrate: document.getElementById('sBitrate'),
+    buffer: document.getElementById('sBuffer'),
+  };
+
+  let dashPlayer = null;
+  let hlsPlayer = null;
+  let currentType = null;
+  let isLiveStream = false;
+  let seekDragging = false;
+  const history = []; // {t, videoKbps, bufferSec}
+  const MAX_HISTORY = 60;
+  let sampleT = 0;
+
+  function log(msg, isErr) {
+    const line = document.createElement('div');
+    if (isErr) line.className = 'err';
+    const ts = new Date().toISOString().substr(11, 8);
+    line.textContent = `[${ts}] ${msg}`;
+    logEl.appendChild(line);
+    while (logEl.children.length > 200) logEl.removeChild(logEl.firstChild);
+  }
+
+  function fmtTime(sec) {
+    if (!isFinite(sec) || sec < 0) return '00:00';
+    const m = Math.floor(sec / 60).toString().padStart(2, '0');
+    const s = Math.floor(sec % 60).toString().padStart(2, '0');
+    return `${m}:${s}`;
+  }
+
+  function detectType(url) {
+    const u = url.toLowerCase().split('?')[0];
+    if (u.endsWith('.mpd')) return 'dash';
+    if (u.endsWith('.m3u8')) return 'hls';
+    return 'native';
+  }
+
+  function destroyPlayers() {
+    if (dashPlayer) { try { dashPlayer.reset(); } catch (e) {} dashPlayer = null; }
+    if (hlsPlayer) { try { hlsPlayer.destroy(); } catch (e) {} hlsPlayer = null; }
+    history.length = 0;
+    sampleT = 0;
+    isLiveStream = false;
+    dashErrorLogged = false;
+    liveBtn.classList.add('hidden');
+    drawChart();
+  }
+
+  function loadStream(url) {
+    if (!url) return;
+    destroyPlayers();
+    const type = detectType(url);
+    currentType = type;
+    ov.format.textContent = type.toUpperCase();
+    side.format.textContent = type.toUpperCase();
+    log(`Loading (${type}): ${url}`);
+
+    if (type === 'dash') {
+      dashPlayer = dashjs.MediaPlayer().create();
+      dashPlayer.initialize(video, url, true);
+      if (LIVE_TARGET_DELAY_SEC != null) dashPlayer.updateSettings({ streaming: { delay: { liveDelay: LIVE_TARGET_DELAY_SEC } } });
+      attachDashEvents();
+    } else if (type === 'hls') {
+      if (window.Hls && Hls.isSupported()) {
+        const hlsCfg = {};
+        if (LIVE_TARGET_DELAY_SEC != null) hlsCfg.liveSyncDuration = LIVE_TARGET_DELAY_SEC;
+        hlsPlayer = new Hls(hlsCfg);
+        hlsPlayer.loadSource(url);
+        hlsPlayer.attachMedia(video);
+        attachHlsEvents();
+      } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+        video.src = url;
+        video.play().catch(() => {});
+        log('네이티브 HLS 재생 (Safari)');
+      } else {
+        log('이 브라우저는 HLS 재생을 지원하지 않습니다', true);
+      }
+    } else {
+      video.src = url;
+      video.play().catch(() => {});
+    }
+  }
+
+  function attachDashEvents() {
+    const E = dashjs.MediaPlayer.events;
+    dashPlayer.on(E.ERROR, (e) => log('DASH error: ' + JSON.stringify(e.error && e.error.message || e.error), true));
+    dashPlayer.on(E.STREAM_INITIALIZED, () => {
+      isLiveStream = dashPlayer.isDynamic();
+      liveBtn.classList.toggle('hidden', !isLiveStream);
+      log('DASH stream initialized' + (isLiveStream ? ' (LIVE)' : ' (VOD)'));
+    });
+    dashPlayer.on(E.QUALITY_CHANGE_RENDERED, sampleDashStats);
+    dashPlayer.on(E.BUFFER_LEVEL_UPDATED, sampleDashStats);
+    dashPlayer.on(E.FRAGMENT_LOADING_COMPLETED, sampleDashStats);
+  }
+
+  let dashErrorLogged = false;
+
+  function sampleDashStats() {
+    if (!dashPlayer) return;
+    try {
+      let videoKbps = 0, audioKbps = 0;
+      const vRep = dashPlayer.getCurrentRepresentationForType('video');
+      if (vRep && vRep.bitrateInKbit) videoKbps = Math.round(vRep.bitrateInKbit);
+      const aRep = dashPlayer.getCurrentRepresentationForType('audio');
+      if (aRep && aRep.bitrateInKbit) audioKbps = Math.round(aRep.bitrateInKbit);
+
+      let bufferSec = 0;
+      try { bufferSec = dashPlayer.getBufferLength('video') || 0; } catch (e) {}
+
+      let latency = null;
+      if (isLiveStream && dashPlayer.getCurrentLiveLatency) {
+        latency = dashPlayer.getCurrentLiveLatency();
+      }
+
+      updateStats({
+        videoKbps, audioKbps, bufferSec, latency,
+        bandwidthKbps: null,
+      });
+    } catch (e) {
+      if (!dashErrorLogged) { log('sampleDashStats error: ' + e.message, true); dashErrorLogged = true; }
+    }
+  }
+
+  function attachHlsEvents() {
+    hlsPlayer.on(Hls.Events.ERROR, (evt, data) => {
+      log(`HLS error: ${data.type} / ${data.details}`, !!data.fatal);
+    });
+    hlsPlayer.on(Hls.Events.MANIFEST_PARSED, () => {
+      log('HLS manifest parsed');
+      video.play().catch((e) => log('autoplay blocked: ' + e.message, true));
+    });
+    let liveLogged = false;
+    hlsPlayer.on(Hls.Events.LEVEL_UPDATED, (evt, data) => {
+      if (data.details && data.details.live) {
+        isLiveStream = true;
+        liveBtn.classList.remove('hidden');
+        if (!liveLogged) { log('Live stream detected'); liveLogged = true; }
+      }
+      sampleHlsStats();
+    });
+    hlsPlayer.on(Hls.Events.LEVEL_SWITCHED, sampleHlsStats);
+    hlsPlayer.on(Hls.Events.FRAG_BUFFERED, sampleHlsStats);
+  }
+
+  function sampleHlsStats() {
+    if (!hlsPlayer) return;
+    const level = hlsPlayer.levels[hlsPlayer.currentLevel];
+    const videoKbps = level ? Math.round(level.bitrate / 1000) : 0;
+    const bufferSec = getBufferLength();
+    const bandwidthKbps = hlsPlayer.bandwidthEstimate ? Math.round(hlsPlayer.bandwidthEstimate / 1000) : null;
+    let latency = null;
+    if (isLiveStream && typeof hlsPlayer.latency === 'number') latency = hlsPlayer.latency;
+
+    updateStats({ videoKbps, audioKbps: null, bufferSec, latency, bandwidthKbps });
+  }
+
+  function getBufferLength() {
+    if (!video.buffered || !video.buffered.length) return 0;
+    return Math.max(0, video.buffered.end(video.buffered.length - 1) - video.currentTime);
+  }
+
+  function updateStats({ videoKbps, audioKbps, bufferSec, latency, bandwidthKbps }) {
+    const w = video.videoWidth, h = video.videoHeight;
+    ov.res.textContent = w ? `${w}x${h}` : '-';
+    ov.videoKbps.textContent = videoKbps ? `${videoKbps} kbps` : '-';
+    ov.audioKbps.textContent = audioKbps ? `${audioKbps} kbps` : '-';
+    ov.bandwidth.textContent = bandwidthKbps ? `${bandwidthKbps} kbps` : '-';
+    ov.buffer.textContent = `${bufferSec.toFixed(2)} s`;
+    ov.latency.textContent = (isLiveStream && latency != null) ? `${latency.toFixed(2)} s` : (isLiveStream ? '-' : 'N/A');
+
+    let dropped = 0, total = 0;
+    if (video.getVideoPlaybackQuality) {
+      const q = video.getVideoPlaybackQuality();
+      dropped = q.droppedVideoFrames || 0;
+      total = q.totalVideoFrames || 0;
+    }
+    ov.dropped.textContent = total ? `${dropped} / ${total}` : '-';
+    ov.status.textContent = isLiveStream
+      ? 'LIVE'
+      : (video.paused ? 'PAUSED' : 'PLAYING');
+    if (isLiveStream) {
+      ov.status.innerHTML = '<span class="live-pill">LIVE</span>';
+    }
+
+    side.res.textContent = w ? `${w}x${h}` : '-';
+    side.bitrate.textContent = videoKbps ? `${videoKbps} kbps` : '-';
+    side.buffer.textContent = `${bufferSec.toFixed(1)} s`;
+
+    history.push({ t: sampleT++, videoKbps: videoKbps || 0, bufferSec });
+    if (history.length > MAX_HISTORY) history.shift();
+    drawChart();
+  }
+
+  function drawChart() {
+    const w = chart.width, h = chart.height;
+    chartCtx.clearRect(0, 0, w, h);
+    if (history.length < 2) return;
+
+    const maxKbps = Math.max(500, ...history.map(p => p.videoKbps));
+    const maxBuf = Math.max(5, ...history.map(p => p.bufferSec));
+
+    // bitrate line (accent)
+    chartCtx.beginPath();
+    chartCtx.strokeStyle = '#4f8cff';
+    chartCtx.lineWidth = 1.5;
+    history.forEach((p, i) => {
+      const x = (i / (MAX_HISTORY - 1)) * w;
+      const y = h - (p.videoKbps / maxKbps) * h;
+      i === 0 ? chartCtx.moveTo(x, y) : chartCtx.lineTo(x, y);
+    });
+    chartCtx.stroke();
+
+    // buffer line (teal)
+    chartCtx.beginPath();
+    chartCtx.strokeStyle = '#38d9a9';
+    chartCtx.lineWidth = 1.5;
+    history.forEach((p, i) => {
+      const x = (i / (MAX_HISTORY - 1)) * w;
+      const y = h - (p.bufferSec / maxBuf) * h;
+      i === 0 ? chartCtx.moveTo(x, y) : chartCtx.lineTo(x, y);
+    });
+    chartCtx.stroke();
+  }
+
+  // periodic polling so overlay stays live even without ABR events
+  setInterval(() => {
+    if (!dashPlayer && !hlsPlayer && !video.src) return;
+    if (dashPlayer) sampleDashStats();
+    else if (hlsPlayer) sampleHlsStats();
+    else {
+      updateStats({ videoKbps: 0, audioKbps: 0, bufferSec: getBufferLength(), latency: null, bandwidthKbps: null });
+    }
+  }, 1000);
+
+  // --- controls ---
+  playBtn.addEventListener('click', () => {
+    if (video.paused) video.play(); else video.pause();
+  });
+  video.addEventListener('play', () => playBtn.textContent = '⏸');
+  video.addEventListener('pause', () => playBtn.textContent = '▶');
+
+  muteBtn.addEventListener('click', () => {
+    video.muted = !video.muted;
+    muteBtn.textContent = video.muted ? '🔇' : '🔊';
+  });
+  volume.addEventListener('input', () => {
+    video.volume = parseFloat(volume.value);
+    video.muted = video.volume === 0;
+    muteBtn.textContent = video.muted ? '🔇' : '🔊';
+  });
+
+  video.addEventListener('timeupdate', () => {
+    if (seekDragging || !isFinite(video.duration)) return;
+    seek.value = Math.round((video.currentTime / (video.duration || 1)) * 1000);
+    timeLabel.textContent = isLiveStream
+      ? fmtTime(video.currentTime)
+      : `${fmtTime(video.currentTime)} / ${fmtTime(video.duration)}`;
+
+    if (isLiveStream && video.seekable.length) {
+      const edge = video.seekable.end(video.seekable.length - 1);
+      liveBtn.classList.toggle('at-edge', edge - video.currentTime < 3);
+    }
+  });
+  seek.addEventListener('mousedown', () => seekDragging = true);
+  seek.addEventListener('change', () => {
+    if (isFinite(video.duration)) {
+      video.currentTime = (seek.value / 1000) * video.duration;
+    }
+    seekDragging = false;
+  });
+
+  liveBtn.addEventListener('click', () => {
+    if (video.seekable.length) {
+      video.currentTime = video.seekable.end(video.seekable.length - 1);
+    }
+  });
+
+  overlayToggle.addEventListener('click', () => overlay.classList.toggle('hidden'));
+
+  fullscreenBtn.addEventListener('click', () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else playerWrap.requestFullscreen();
+  });
+
+  loadBtn.addEventListener('click', () => loadStream(urlInput.value.trim()));
+  stopBtn.addEventListener('click', () => {
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+    destroyPlayers();
+    log('Stopped');
+  });
+  presetSelect.addEventListener('change', () => {
+    if (presetSelect.value) {
+      urlInput.value = presetSelect.value;
+      loadStream(presetSelect.value);
+    }
+  });
+  urlInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') loadStream(urlInput.value.trim());
+  });
+
+  overlay.classList.remove('hidden');
+  log('Ready. 데모 스트림을 선택하거나 URL을 입력하세요.');
+})();
+</script>
+</body>
+</html>
